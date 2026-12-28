@@ -1,18 +1,26 @@
 """Logica della chat, senza dipendenze da Qt."""
-from nux.llm import client
+from nux.llm import adapter, capabilities, client
 
 
 class Chat:
     def __init__(self):
         self.history = []
 
-    def ask(self, model, text):
-        messages = self.history + [{"role": "user", "content": text}]
+    def ask(self, model, text, thinking, length, stop):
+        request = adapter.build(capabilities.detect(model), thinking, length)
+        user = {"role": "user", "content": text}
+        system = ([{"role": "system", "content": request.system}]
+                  if request.system else [])
         reply = ""
-        for piece in client.stream_chat(model, messages):
-            reply += piece
-            yield piece
-        self.history = messages + [{"role": "assistant", "content": reply}]
+        stream = client.stream_chat(model, system + self.history + [user],
+                                    request.think, stop)
+        for kind, piece in stream:
+            if kind == "body":
+                reply += piece
+            yield kind, piece
+        # il ragionamento non viene rimandato al modello successivo
+        if reply:
+            self.history += [user, {"role": "assistant", "content": reply}]
 
     def reset(self):
         self.history = []

@@ -5,3 +5,9 @@ benchmark.md
 
 .venv/
 __pycache__/
+
+desktop/bin/
+desktop/dist/
+desktop/node_modules/
+desktop/src-tauri/gen/
+desktop/src-tauri/target/
