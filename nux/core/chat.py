@@ -6,11 +6,13 @@ class Chat:
     def __init__(self):
         self.history = []
 
-    def ask(self, model, text, thinking, length, stop):
+    def ask(self, model, text, thinking, length, stop, about=""):
+        """about: chi è l'utente e come vuole le risposte."""
         request = adapter.build(capabilities.detect(model), thinking, length)
         user = {"role": "user", "content": text}
-        system = ([{"role": "system", "content": request.system}]
-                  if request.system else [])
+        # per ultime le scelte del pannello, che prevalgono sul profilo
+        content = "\n".join(part for part in (about, request.system) if part)
+        system = [{"role": "system", "content": content}] if content else []
         reply = ""
         stream = client.stream_chat(model, system + self.history + [user],
                                     request.think, stop)

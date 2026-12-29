@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Chat } from "./components/Chat";
 import { Controls } from "./components/Controls";
 import { Models } from "./components/Models";
+import { Profile } from "./components/Profile";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { useNux } from "./state";
@@ -26,9 +27,16 @@ export function App() {
           <button className="secondary" onClick={nux.restart}>Riavvia</button>
         </div>
       ) : nux.offline && <div className="banner" role="status">{nux.offline}</div>}
+      {nux.notice.text && (
+        <div className={nux.notice.error ? "banner" : "banner done"} role={nux.notice.error ? "alert" : "status"}>
+          <span>{nux.notice.text}</span>
+          <button className="secondary" onClick={nux.dismissNotice}>Chiudi</button>
+        </div>
+      )}
       <div className="columns">
         <Sidebar nux={nux} />
-        {chatting ? <Chat key={nux.chatId} nux={nux} /> : <Models nux={nux} />}
+        {chatting ? <Chat key={nux.chatId} nux={nux} /> 
+          : nux.view === "models" ? <Models nux={nux} /> : <Profile nux={nux} />}
         {chatting && open && <div ref={panel} className={wide ? "controls" : "controls drawer"}><Controls nux={nux} /></div>}
       </div>
     </div>

@@ -13,11 +13,12 @@
     "windows": [
       {
         "title": "Nux",
+        "create": false,
         "width": 1280,
         "height": 800,
         "minWidth": 960,
         "minHeight": 600,
-        "backgroundColor": "#111318"
+        "backgroundColor": "#080a10"
       }
     ],
     "security": {

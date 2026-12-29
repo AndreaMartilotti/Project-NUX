@@ -84,11 +84,15 @@ name = "nux"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
+    { name = "httpx" },
     { name = "ollama" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "ollama" }]
+requires-dist = [
+    { name = "httpx" },
+    { name = "ollama" },
+]
 
 [[package]]
 name = "ollama"

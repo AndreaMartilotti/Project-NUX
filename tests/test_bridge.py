@@ -4,8 +4,10 @@ import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 from tests.test_chat import ServerTest, chunk
 
@@ -14,10 +16,15 @@ class BridgeTest(ServerTest):
     def setUp(self):
         super().setUp()
         host = f"http://127.0.0.1:{self.server.server_port}"
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.data = Path(folder.name) / "Nux"
         self.process = subprocess.Popen(
             [sys.executable, "-m", "nux.bridge"], encoding="utf-8",
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            env={**os.environ, "OLLAMA_HOST": host})
+            env={**os.environ, "OLLAMA_HOST": host,
+                 "NUX_DATA": str(self.data),
+                 "LOCALAPPDATA": folder.name})
         self.addCleanup(self.process.stdout.close)
         self.addCleanup(self.process.wait, 5)
         self.addCleanup(self.process.kill)
@@ -87,6 +94,88 @@ class BridgeTest(ServerTest):
         self.assertIn("non risponde", self.until("offline")[-1]["text"])
         self.server.off = False
         self.assertEqual(len(self.until("models")[-1]["models"]), 1)
+
+    def save_profile(self, **values):
+        self.command("profile", **values)
+        return self.until("profile_saved")[-1]["error"]
+
+    def test_profile_is_saved_and_reaches_the_model(self):
+        self.assertEqual(self.save_profile(
+            name=" Zoé ", job="", preferences="x" * 2000), "")
+        self.server.off = True  # il profilo arriva anche con Ollama spento
+        self.command("connect")
+        saved = self.until("offline")[0]
+        self.assertEqual((saved["event"], saved["name"], saved["error"]),
+                         ("profile", "Zoé", ""))
+        self.assertEqual(len(saved["preferences"]), 1000)
+        self.server.chunks = [chunk(content="Sì"), chunk(reason="stop")]
+        self.send()
+        self.until("done")
+        system = self.server.messages[0]
+        self.assertEqual(system["role"], "system")
+        self.assertIn("Zoé", system["content"])
+        self.assertTrue(system["content"].endswith("ricontrolla."))
+
+    def test_empty_profile_adds_nothing(self):
+        self.save_profile(name="Zoé", job="", preferences="")
+        self.save_profile(name="", job=" ", preferences="")
+        self.server.chunks = [chunk(content="Sì"), chunk(reason="stop")]
+        self.send()
+        self.until("done")
+        self.assertEqual(self.server.messages[0]["content"],
+                         "Ragiona a fondo e ricontrolla.")
+
+    def test_broken_profile_does_not_stop_the_chat(self):
+        self.data.mkdir()
+        (self.data / "profile.json").write_text("[1", encoding="utf-8")
+        self.command("connect")
+        self.assertIn("leggere", self.until("profile")[-1]["error"])
+        self.server.chunks = [chunk(content="Sì"), chunk(reason="stop")]
+        self.send()
+        self.assertEqual(self.texts(self.until("done"))["body"], "Sì")
+
+    def wipe(self, profile_too):
+        self.command("wipe", profile_too=profile_too)
+        return self.until("wiped")[-1]["failed"]
+
+    def test_wipe_leaves_nothing_of_the_conversations(self):
+        local = self.data.parent
+        for name in ("Ollama/server.log", "Ollama/server-2.log",
+                     "Ollama/app.log", "CrashDumps/nux.exe.12.dmp",
+                     "Ollama/db.sqlite", "CrashDumps/altro.exe.3.dmp"):
+            (local / name).parent.mkdir(exist_ok=True)
+            (local / name).write_text("x")
+        self.save_profile(name="Zoé", job="", preferences="")
+        self.server.chunks = [chunk(content="Sì"), chunk(reason="stop")]
+        self.server.loaded = ["m", "altro"]
+        self.send("segreto")
+        self.until("done")
+        self.assertEqual(self.wipe(False), [])
+        self.assertEqual(self.server.loaded, [])
+        # restano i file degli altri programmi e il profilo
+        left = {p.name for p in local.rglob("*") if p.is_file()}
+        self.assertEqual(left, {"db.sqlite", "altro.exe.3.dmp", "profile.json"})
+        self.send("ciao")
+        self.until("done")
+        self.assertNotIn("segreto", json.dumps(self.server.messages))
+        self.assertEqual(self.wipe(True), [])
+        self.assertFalse((self.data / "profile.json").exists())
+
+    def test_wipe_during_an_answer(self):
+        self.server.chunks, self.server.hang = [chunk(content="penso")], True
+        self.send()
+        self.assertTrue(self.server.waiting.wait(10))
+        self.assertEqual(self.wipe(False), [])
+        self.assertTrue(self.server.disconnected.wait(1))
+
+    def test_wipe_reports_what_is_left(self):
+        (self.data.parent / "Ollama/server.log").mkdir(parents=True)
+        self.assertEqual(self.wipe(False), ["server.log"])
+
+    def test_wipe_with_ollama_off(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.assertEqual(self.wipe(False), [])
 
     def pull(self, *lines):
         self.server.chunks = lines

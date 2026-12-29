@@ -53,7 +53,12 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({})
 
     def do_POST(self):
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path.startswith("/api/blobs/"):
+            self.server.blobs[self.path.rpartition("/")[2]] = data
+            self.reply({})
+            return
+        body = json.loads(data)
         if self.path == "/api/generate" and body["keep_alive"] == 0:
             self.server.loaded.remove(body["model"])
             self.reply({"response": "", "done": True, "done_reason": "unload"})
@@ -62,6 +67,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"capabilities": ["thinking"], "model_info": {},
                         "details": {"family": "x"}})
             return
+        self.server.messages = body.get("messages")
         if self.server.chunks:
             self.send_response(200)
             self.end_headers()
@@ -85,7 +91,7 @@ class ServerTest(unittest.TestCase):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         self.server.chunks, self.server.hang = [], False
-        self.server.off = False
+        self.server.off, self.server.blobs = False, {}
         self.server.installed, self.server.loaded = ["m"], []
         self.server.waiting = threading.Event()
         self.server.disconnected = threading.Event()

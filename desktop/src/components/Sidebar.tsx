@@ -1,7 +1,9 @@
-import { Boxes, MessageSquare, Plus, Search, Trash2 } from "lucide-react";
+import { Boxes, MessageSquare, Plus, Search, Trash2, UserRound } from "lucide-react";
 import { useState } from "react";
 import type { Chat, Nux } from "../state";
 import { Confirm } from "../ui";
+
+const TABS = [["models", "Modelli", Boxes], ["profile", "Profilo", UserRound]] as const;
 
 export function Sidebar({ nux }: { nux: Nux }) {
   const [filter, setFilter] = useState("");
@@ -25,8 +27,12 @@ export function Sidebar({ nux }: { nux: Nux }) {
           </div>
         ))}
       </nav>
-      <button className={nux.view === "models" ? "tab active" : "tab"} aria-current={nux.view === "models" ? "page" : undefined}
-              onClick={() => nux.setView("models")}><Boxes size={16} /> Modelli</button>
+      <div className="tabs">
+        {TABS.map(([view, label, Icon]) => (
+          <button key={view} className={nux.view === view ? "tab active" : "tab"} aria-current={nux.view === view ? "page" : undefined}
+                  onClick={() => nux.setView(view)}><Icon size={16} /> {label}</button>
+        ))}
+      </div>
       <footer>Per ora le chat restano solo finché l'app è aperta.</footer>
       {doomed && <Confirm title="Eliminare la chat?" action="Elimina" close={() => setDoomed(null)}
                           confirm={() => nux.deleteChat(doomed.id)}>

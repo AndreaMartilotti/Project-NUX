@@ -1,4 +1,4 @@
-/** Pezzi condivisi: richiesta di conferma, chiusura dei menu, larghezza della finestra, orologio, menu a scelta singola. */
+/** Pezzi condivisi: richiesta di conferma, chiusura dei menu, larghezza della finestra, orologio, scelte singole. */
 import { Check, ChevronDown } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -24,6 +24,12 @@ export function useDismiss<T extends HTMLElement>(open: boolean, close: () => vo
   return anchor;
 }
 
+/** Dimensione leggibile, con le unità decimali che usa anche Ollama. */
+export function bytes(size: number): string {
+  const [value, unit] = size >= 1e9 ? [size / 1e9, "GB"] : [size / 1e6, "MB"];
+  return `${value.toLocaleString("it", { maximumFractionDigits: unit === "GB" ? 1 : 0 })} ${unit}`;
+}
+
 export function useMedia(query: string): boolean {
   return useSyncExternalStore((changed) => {
     const media = matchMedia(query);
@@ -43,11 +49,11 @@ export function useNow(): number {
 }
 
 type ChipProps<T extends string> = {
-  label: string; icon: ReactNode; options: Record<T, string>; value: T; onChange: (value: T) => void;
+  label: string; options: Record<T, string>; value: T; onChange: (value: T) => void;
 };
 
 /** Etichetta che mostra la scelta attuale e apre un menu per cambiarla. */
-export function ChipMenu<T extends string>({ label, icon, options, value, onChange }: ChipProps<T>) {
+export function ChipMenu<T extends string>({ label, options, value, onChange }: ChipProps<T>) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -71,7 +77,7 @@ export function ChipMenu<T extends string>({ label, icon, options, value, onChan
   return (
     <div className="menu-anchor" ref={anchor}>
       <button ref={button} className="chip" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {icon} {label}: {options[value].toLowerCase()} <ChevronDown size={12} /></button>
+        {label}: {options[value].toLowerCase()} <ChevronDown size={12} /></button>
       {open && (
         <div ref={menu} className="menu up" role="menu" aria-label={label} onKeyDown={move}>
           {(Object.keys(options) as T[]).map((key) => (
@@ -96,12 +102,34 @@ export function Confirm({ title, action, children, close, confirm }: ConfirmProp
             onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
       <div>
         <h2 id="confirm-title">{title}</h2>
-        <p>{children}</p>
+        <div className="text">{children}</div>
         <footer>
           <button className="secondary" autoFocus onClick={close}>Annulla</button>
           <button className="danger" onClick={() => { confirm(); close(); }}>{action}</button>
         </footer>
       </div>
     </dialog>
+  );
+}
+
+type SegmentedProps<T extends string> = { label: string; options: Record<T, string>; value: T; onChange: (value: T) => void };
+
+/** Scelta singola tra poche opzioni affiancate. */
+export function Segmented<T extends string>({ label, options, value, onChange }: SegmentedProps<T>) {
+  const keys = Object.keys(options) as T[];
+  const move = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = (keys.indexOf(value) + step + keys.length) % keys.length;
+    onChange(keys[next]);
+    (event.currentTarget.children[next] as HTMLElement).focus();
+  };
+  return (
+    <div className="segmented" role="radiogroup" aria-label={label} onKeyDown={move}>
+      {keys.map((key) => (
+        <button key={key} role="radio" aria-checked={key === value} tabIndex={key === value ? 0 : -1} onClick={() => onChange(key)}>{options[key]}</button>
+      ))}
+    </div>
   );
 }

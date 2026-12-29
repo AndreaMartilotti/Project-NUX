@@ -1,6 +1,8 @@
 """Unico punto del progetto che parla con Ollama."""
 import asyncio
+import tempfile
 import time
+from pathlib import Path
 
 import ollama
 
@@ -74,6 +76,15 @@ def stream_chat(model, messages, think, stop):
                            f"{speed:.0f} token/s")
 
 
+def add_file(digest, content):
+    """Consegna a Ollama un file di un modello, che così non lo scarica."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "file"
+        path.write_bytes(content)
+        if _quick.create_blob(path) != digest:
+            raise ValueError("il file scaricato non è quello atteso")
+
+
 def pull(name):
     """Scarica un modello e descrive l'avanzamento con frasi per l'utente."""
     done, total = {}, {}  # byte per ogni parte del modello
@@ -89,25 +100,47 @@ def pull(name):
     except ollama.ResponseError as e:
         if "file does not exist" in e.error:
             raise LookupError("modello non trovato, controlla il nome") from e
+        if "no Location header" in e.error:
+            raise RuntimeError("Ollama non riesce a scaricare uno dei file di "
+                               "questo modello, provane un altro") from e
         raise
 
 
-def _loaded(name):
-    return any(m.model == name for m in _quick.ps().models)
+def _loaded():
+    return [m.model for m in _quick.ps().models]
+
+
+def _unload(name):
+    _quick.generate(model=name, keep_alive=0)
+    end = time.monotonic() + UNLOAD_SECONDS
+    while name in _loaded() and time.monotonic() < end:
+        time.sleep(POLL_SECONDS)
+
+
+def unload_all():
+    """Toglie i modelli dalla memoria, con le conversazioni che contengono.
+
+    Restituisce i modelli rimasti.
+    """
+    try:
+        names = _loaded()
+    except ConnectionError:  # Ollama è spento: non c'è niente in memoria
+        return []
+    for name in names:
+        _unload(name)
+    return _loaded()
 
 
 def remove(name):
     """Elimina un modello dal disco, togliendolo prima dalla memoria."""
-    if _loaded(name):  # Windows non elimina i file ancora in uso
-        ollama.generate(model=name, keep_alive=0)
-        end = time.monotonic() + UNLOAD_SECONDS
-        while _loaded(name) and time.monotonic() < end:
-            time.sleep(POLL_SECONDS)
+    if name in _loaded():  # Windows non elimina i file ancora in uso
+        _unload(name)
     ollama.delete(name)
 
 
-def gpu_percent(model):
+def usage(model):
+    """Memoria usata da un modello caricato: byte e percentuale in GPU."""
     for m in _quick.ps().models:
         if m.model == model and m.size:
-            return round(100 * (m.size_vram or 0) / m.size)
-    return None
+            return int(m.size), round(100 * (m.size_vram or 0) / m.size)
+    return 0, None

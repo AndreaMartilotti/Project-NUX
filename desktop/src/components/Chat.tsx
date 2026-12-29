@@ -1,6 +1,6 @@
-import { AlignLeft, ArrowUp, Bot, ChevronDown, Lightbulb, Sparkles, Square } from "lucide-react";
-import { memo, useLayoutEffect, useRef, useState } from "react";
-import { type Answer, LENGTH, type Message, type Nux, THINKING } from "../state";
+import { ArrowUp, ChevronDown, Nut, Square } from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type Answer, LENGTH, type Message, type Nux, shortName, THINKING } from "../state";
 import { ChipMenu, useNow } from "../ui";
 import { Markdown } from "./Markdown";
 
@@ -14,21 +14,16 @@ export function Chat({ nux }: { nux: Nux }) {
     const el = scroller.current!;
     if (follow.current) el.scrollTop = el.scrollHeight;
   }, [nux.messages]);
+  const fresh = nux.messages.length === 0;
   const onScroll = () => {
     const el = scroller.current!;
     follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
   };
   return (
-    <main className="chat">
+    <main className={fresh ? "chat fresh" : "chat"}>
       <div className="messages" ref={scroller} onScroll={onScroll}>
         <div className="thread">
-          {nux.messages.length === 0 && (
-            <div className="empty">
-              <h2>{nux.model ? `Nuova chat con ${nux.model}` : "Nessun modello"}</h2>
-              <p>{nux.model ? "Puoi cambiare modello in alto, anche a metà conversazione."
-                            : "Installane uno dalla scheda Modelli, a sinistra."}</p>
-            </div>
-          )}
+          {fresh && <Welcome nux={nux} />}
           {nux.messages.map((message, i) => <Bubble key={i} message={message} />)}
         </div>
       </div>
@@ -37,27 +32,43 @@ export function Chat({ nux }: { nux: Nux }) {
   );
 }
 
+/** Il saluto di una chat vuota: il campo di testo gli sta subito sotto, al centro. */
+function Welcome({ nux }: { nux: Nux }) {
+  // all'avvio l'elenco dei modelli arriva un attimo dopo: l'avviso aspetta, per non comparire a vuoto
+  const [late, setLate] = useState(false);
+  useEffect(() => { const timer = setTimeout(() => setLate(true), 1500); return () => clearTimeout(timer); }, []);
+  const [hour] = useState(() => new Date().getHours());
+  const greeting = hour >= 5 && hour < 13 ? "Buongiorno" : hour >= 13 && hour < 18 ? "Buon pomeriggio" : "Buonasera";
+  const name = nux.profile?.name.trim();
+  // il saluto compare quando si sa se c'è un nome, così non cambia sotto gli occhi
+  const ready = nux.profile || nux.crash;
+  return (
+    <div className={ready ? "welcome" : "welcome reserved"}>
+      <Nut size={44} strokeWidth={1.5} className="accent" aria-hidden />
+      <h1>{name ? `${greeting}, ${name}` : greeting}</h1>
+      {late && !nux.model && !nux.offline && !nux.crash && <p>Per cominciare installa un modello dalla scheda Modelli, a sinistra.</p>}
+    </div>
+  );
+}
+
 const Bubble = memo(({ message }: { message: Message }) => {
   const [open, setOpen] = useState(false);
   if (message.role === "user") return <div className="question">{message.body}</div>;
   return (
     <article className="answer">
-      <div className="avatar"><Bot size={16} /></div>
-      <div>
-        {message.thought && (
-          <section className="thought">
-            <button aria-expanded={open} onClick={() => setOpen(!open)}>
-              <Sparkles size={14} className="accent" /> Ragionamento
-              <ChevronDown size={16} className={open ? "chevron open" : "chevron"} /></button>
-            {open && <p>{message.thought}</p>}
-          </section>
-        )}
-        {message.body && <Markdown text={message.body} />}
-        {!message.body && !message.done && <Waiting answer={message} />}
-        {message.notice && <Markdown text={message.notice.trim()} />}
-        {message.error && <p className="error" role="alert">Errore: {message.error}</p>}
-        <div className="info"><span className="tag">{message.model}</span> {message.info}</div>
-      </div>
+      {message.thought && (
+        <section className="thought">
+          <button aria-expanded={open} onClick={() => setOpen(!open)}>
+            Ragionamento
+            <ChevronDown size={16} className={open ? "chevron open" : "chevron"} /></button>
+          {open && <p>{message.thought}</p>}
+        </section>
+      )}
+      {message.body && <Markdown text={message.body} />}
+      {!message.body && !message.done && <Waiting answer={message} />}
+      {message.notice && <Markdown text={message.notice.trim()} />}
+      {message.error && <p className="error" role="alert">Errore: {message.error}</p>}
+      <div className="info"><span className="tag">{shortName(message.model)}</span> {message.info}</div>
     </article>
   );
 });
@@ -82,9 +93,9 @@ function Composer({ nux }: { nux: Nux }) {
                   onChange={(e) => nux.setDraft(e.target.value)}
                   onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
         <div className="input-bar">
-          <ChipMenu label="Ragionamento" icon={<Lightbulb size={12} />} options={THINKING}
+          <ChipMenu label="Ragionamento" options={THINKING}
                     value={nux.thinking} onChange={nux.setThinking} />
-          <ChipMenu label="Risposta" icon={<AlignLeft size={12} />} options={LENGTH}
+          <ChipMenu label="Risposta" options={LENGTH}
                     value={nux.length} onChange={nux.setLength} />
           {nux.answering !== null && nux.answering !== nux.chatId && (
             <small role="status">Un'altra chat sta rispondendo</small>)}

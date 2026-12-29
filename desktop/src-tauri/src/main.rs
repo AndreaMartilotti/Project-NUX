@@ -6,11 +6,18 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::Mutex;
-use tauri::{ipc::Channel, State};
+use std::{fs, thread::sleep, time::Duration};
+use tauri::{ipc::Channel, AppHandle, State, WebviewWindowBuilder};
 
 /// Lo stdin del nucleo: quando si chiude, il nucleo termina da solo.
 #[derive(Default)]
 struct Core(Mutex<Option<ChildStdin>>);
+
+/// L'esito di una cancellazione delle tracce, da mostrare dopo il riavvio.
+struct Wiped(Mutex<Option<Value>>);
+
+/// Il file che chiede al prossimo avvio di cancellare i dati della finestra.
+const WIPE: &str = "wipe.json";
 
 #[cfg(windows)]
 const PYTHON: &str = ".venv/Scripts/python.exe";
@@ -82,10 +89,65 @@ fn request(core: State<'_, Core>, message: Value) -> Result<(), String> {
     writeln!(stdin, "{message}").map_err(|e| format!("Il nucleo Python non risponde: {e}"))
 }
 
+/// La cartella in cui WebView2 salva i dati della finestra.
+fn window_data(identifier: &str) -> Option<PathBuf> {
+    #[cfg(windows)]
+    let base = std::env::var_os("LOCALAPPDATA");
+    #[cfg(not(windows))]
+    let base = std::env::var_os("XDG_DATA_HOME");
+    base.filter(|base| !base.is_empty()).map(|base| Path::new(&base).join(identifier))
+}
+
+/// Riavvia l'app, che prima di riaprire la finestra ne cancella i dati.
+#[tauri::command]
+fn wipe_and_restart(app: AppHandle, core: State<'_, Core>, report: Value) -> Result<(), String> {
+    let folder = window_data(&app.config().identifier).ok_or("Cartella dei dati non trovata")?;
+    fs::create_dir_all(&folder)
+        .and_then(|_| fs::write(folder.join(WIPE), report.to_string()))
+        .map_err(|e| format!("Non riesco a preparare la cancellazione: {e}"))?;
+    core.0.lock().unwrap().take();
+    app.restart()
+}
+
+/// Cancella i dati della finestra, se richiesto prima del riavvio.
+fn finish_wipe(folder: &Path) -> Option<Value> {
+    let report = fs::read_to_string(folder.join(WIPE)).ok()?;
+    let mut report: Value = serde_json::from_str(&report).unwrap_or_else(|_| json!({}));
+    // i processi della finestra precedente impiegano un po' a chiudersi
+    for _ in 0..40 {
+        if fs::remove_dir_all(folder).is_ok() || !folder.exists() {
+            return Some(report);
+        }
+        sleep(Duration::from_millis(250));
+    }
+    let _ = fs::remove_file(folder.join(WIPE));
+    match report["failed"].as_array_mut() {
+        Some(failed) => failed.push(json!("i dati della finestra")),
+        None => report["failed"] = json!(["i dati della finestra"]),
+    }
+    Some(report)
+}
+
+/// L'esito della cancellazione, una volta sola.
+#[tauri::command]
+fn wiped(report: State<'_, Wiped>) -> Option<Value> {
+    report.0.lock().unwrap().take()
+}
+
 fn main() {
+    let context = tauri::generate_context!();
+    let report = window_data(&context.config().identifier).and_then(|folder| finish_wipe(&folder));
     tauri::Builder::default()
         .manage(Core::default())
-        .invoke_handler(tauri::generate_handler![connect, request])
-        .run(tauri::generate_context!())
+        .manage(Wiped(Mutex::new(report)))
+        .invoke_handler(tauri::generate_handler![connect, request, wipe_and_restart, wiped])
+        .setup(|app| {
+            // WebView2 salverebbe su disco i testi scritti nei campi, messaggi compresi
+            WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .general_autofill_enabled(false)
+                .build()?;
+            Ok(())
+        })
+        .run(context)
         .expect("avvio non riuscito");
 }

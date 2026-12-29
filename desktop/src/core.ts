@@ -8,8 +8,23 @@ export type Kind = "thought" | "body" | "notice" | "info" | "error";
 /** size è in byte. */
 export type Model = { name: string; size: number; parameters: string; quantization: string };
 
+/** gpu: ci sta tutto. slow: serve anche la RAM. big: non ci sta. */
+export type Fit = "gpu" | "slow" | "big" | "unknown";
+/** size e memory sono in byte: memory è la stima di quella necessaria. */
+type Installable = { name: string; size: number; memory: number; fit: Fit };
+export type Recommended = Installable & { about: string };
+export type Version = Installable & { label: string; common: boolean };
+export type Found = { id: string; downloads: number; license: string; gated: boolean };
+
+/** Dati personali, uguali per tutte le chat e tutti i modelli. */
+export type Profile = { name: string; job: string; preferences: string };
+
 export type Request =
-  | { cmd: "connect" } | { cmd: "stop" }
+  | { cmd: "connect" } | { cmd: "stop" } | { cmd: "recommended" }
+  | ({ cmd: "profile" } & Profile)
+  | { cmd: "wipe"; profile_too: boolean }
+  | { cmd: "search"; text: string }
+  | { cmd: "versions"; model: string }
   | { cmd: "forget"; chat: number }
   | { cmd: "pull" | "remove"; name: string }
   | { cmd: "note"; model: string; thinking: Thinking }
@@ -21,7 +36,13 @@ export type CoreEvent =
   | { event: "note"; model: string; thinking: Thinking; approximate: boolean }
   | { event: "delta"; chat: number; kind: Kind; text: string }
   | { event: "done"; chat: number }
-  | { event: "gpu"; percent: number | null }
+  | { event: "gpu"; model: string; memory: number; percent: number | null }
+  | { event: "recommended"; models: Recommended[] }
+  | { event: "results"; text: string; models: Found[]; error: string }
+  | { event: "versions"; model: string; versions: Version[]; template: boolean; error: string }
+  | ({ event: "profile"; error: string } & Profile)
+  | { event: "profile_saved"; error: string }
+  | { event: "wiped"; failed: string[] }
   | { event: "task"; text: string; active: boolean }
   | { event: "closed"; text: string };
 
@@ -34,3 +55,12 @@ export async function connect(onEvent: (event: CoreEvent) => void): Promise<void
 }
 
 export const request = (message: Request) => invoke<void>("request", { message });
+
+/** Esito della cancellazione delle tracce: failed elenca ciò che è rimasto. */
+export type Report = { failed: string[]; theme: string | null };
+
+/** Riavvia l'app cancellando i dati della finestra. */
+export const wipeAndRestart = (report: Report) => invoke<void>("wipe_and_restart", { report });
+
+/** L'esito della cancellazione, se l'app è appena ripartita per questo. */
+export const takeReport = () => invoke<Report | null>("wiped");

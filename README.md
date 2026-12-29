@@ -24,5 +24,5 @@ npm run tauri dev
 ## Test
 
 ```
-uv run python -m unittest tests.test_adapter tests.test_chat tests.test_bridge
+uv run python -m unittest discover -s tests -t .
 ```
