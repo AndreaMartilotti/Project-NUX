@@ -11,6 +11,12 @@ from pathlib import Path
 # di memoria, quindi anche testi.
 PATTERNS = ("Ollama/server*.log", "Ollama/app*.log", "CrashDumps/nux*.dmp",
             "CrashDumps/ollama*.dmp", "CrashDumps/llama-server*.dmp")
+PYTHON = "CrashDumps/python*.dmp"  # il nucleo, ma anche altri programmi
+
+
+def _ours(path):
+    """Il file di errore di Python contiene il comando con cui era partito."""
+    return "nux.bridge".encode("utf-16-le") in path.read_bytes()
 
 
 def _erase(path):
@@ -27,10 +33,11 @@ def erase():
     if not folder:
         return []
     failed = []
-    for pattern in PATTERNS:
+    for pattern in (*PATTERNS, PYTHON):
         for path in Path(folder).glob(pattern):
             try:
-                _erase(path)
+                if pattern != PYTHON or _ours(path):
+                    _erase(path)
             except OSError:
                 failed.append(path.name)
     return failed

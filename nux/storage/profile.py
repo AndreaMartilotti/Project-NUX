@@ -1,18 +1,14 @@
 """Il profilo di chi usa Nux, salvato sul PC e valido per tutti i modelli."""
 import json
-import os
-from pathlib import Path
+
+from nux import storage
 
 # caratteri massimi: il profilo occupa contesto in ogni richiesta
 LIMITS = {"name": 60, "job": 100, "preferences": 1000}
 
 
 def _path():
-    """Fuori dalla cartella del progetto, così non finisce su git."""
-    folder = os.environ.get("NUX_DATA")
-    if not folder:
-        folder = Path(os.environ.get("APPDATA") or Path.home() / ".config") / "Nux"
-    return Path(folder) / "profile.json"
+    return storage.folder() / "profile.json"
 
 
 def _clean(values):

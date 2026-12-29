@@ -19,19 +19,26 @@ export type Found = { id: string; downloads: number; license: string; gated: boo
 /** Dati personali, uguali per tutte le chat e tutti i modelli. */
 export type Profile = { name: string; job: string; preferences: string };
 
+/** Una domanda salvata, con la sua risposta. */
+export type Turn = { model: string; question: string } & Record<Kind, string>;
+
 export type Request =
   | { cmd: "connect" } | { cmd: "stop" } | { cmd: "recommended" }
   | ({ cmd: "profile" } & Profile)
   | { cmd: "wipe"; profile_too: boolean }
   | { cmd: "search"; text: string }
   | { cmd: "versions"; model: string }
-  | { cmd: "forget"; chat: number }
+  | { cmd: "open" | "forget"; chat: number }
+  | { cmd: "rename"; chat: number; title: string }
   | { cmd: "pull" | "remove"; name: string }
   | { cmd: "note"; model: string; thinking: Thinking }
-  | { cmd: "send"; chat: number; model: string; text: string; thinking: Thinking; length: Length };
+  | { cmd: "send"; chat: number; title: string; model: string; text: string; thinking: Thinking; length: Length };
 
 export type CoreEvent =
   | { event: "models"; models: Model[] }
+  | { event: "chats"; chats: { id: number; title: string }[] }
+  | { event: "turns"; chat: number; turns: Turn[] }
+  | { event: "unsaved"; text: string }
   | { event: "offline"; text: string }
   | { event: "note"; model: string; thinking: Thinking; approximate: boolean }
   | { event: "delta"; chat: number; kind: Kind; text: string }

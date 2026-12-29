@@ -14,7 +14,7 @@ export function Chat({ nux }: { nux: Nux }) {
     const el = scroller.current!;
     if (follow.current) el.scrollTop = el.scrollHeight;
   }, [nux.messages]);
-  const fresh = nux.messages.length === 0;
+  const fresh = !nux.loading && nux.messages.length === 0;
   const onScroll = () => {
     const el = scroller.current!;
     follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -81,7 +81,7 @@ function Waiting({ answer }: { answer: Answer }) {
 
 function Composer({ nux }: { nux: Nux }) {
   const text = nux.draft;
-  const ready = nux.answering === null && !nux.crash && nux.model && text.trim();
+  const ready = nux.answering === null && !nux.loading && !nux.crash && nux.model && text.trim();
   const send = () => {
     if (!ready) return;
     nux.send(text.trim());

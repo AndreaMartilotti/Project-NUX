@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx
+import ollama
 
 from nux import bridge
 from nux.core import hardware
@@ -99,7 +100,7 @@ class LicenseTest(ServerTest):
         core = bridge.Bridge(lambda **e: events.append(e))
         core._managing.acquire()
         with patch.object(httpx, "get", get), \
-                patch.object(client.ollama, "pull", client._quick.pull):
+                patch.object(ollama, "pull", client._quick().pull):
             core._pull(name)
         self.assertIn("installato", events[-1]["text"])
         return {digest: content}

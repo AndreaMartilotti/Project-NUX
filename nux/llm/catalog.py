@@ -1,7 +1,8 @@
-"""Unico punto del progetto che cerca modelli su Hugging Face."""
-import re
+"""Unico punto del progetto che cerca modelli su Hugging Face.
 
-import httpx
+httpx si importa solo quando serve, per non rallentare l'avvio.
+"""
+import re
 
 HUB = "https://huggingface.co"
 LIMIT = 30
@@ -30,6 +31,7 @@ RECOMMENDED = [
 
 
 def _get(path, **params):
+    import httpx
     response = httpx.get(HUB + path, params=params, timeout=TIMEOUT,
                          headers=HEADERS)
     response.raise_for_status()
@@ -99,6 +101,7 @@ def licenses(name):
 
 
 def _blob(model, digest):
+    import httpx
     response = httpx.get(f"{HUB}/v2/{model}/blobs/{digest}", timeout=TIMEOUT,
                          headers=HEADERS, follow_redirects=True)
     response.raise_for_status()
@@ -111,6 +114,7 @@ def _quant(file):
 
 
 def _has_template(model, name):
+    import httpx
     tag = name.rpartition(":")[2]
     try:
         layers = _get(f"/v2/{model}/manifests/{tag}")["layers"]

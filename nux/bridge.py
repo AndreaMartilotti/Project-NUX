@@ -3,6 +3,7 @@
 L'interfaccia scrive i comandi su stdin e legge gli eventi da stdout.
 """
 import json
+import sqlite3
 import sys
 import threading
 import time
@@ -10,7 +11,7 @@ import time
 from nux.core import hardware
 from nux.core.chat import Chat
 from nux.llm import adapter, capabilities, catalog, client
-from nux.storage import profile, traces
+from nux.storage import history, profile, traces
 
 RETRY_SECONDS = 2  # attesa tra un tentativo e l'altro se Ollama è spento
 STOP_SECONDS = 5  # attesa massima perché una risposta si interrompa
@@ -32,6 +33,9 @@ class Bridge:
             self._stop.set()
         elif command == "forget":
             self._chats.pop(request["chat"], None)
+            self._store(history.delete, **request)
+        elif command == "rename":
+            self._store(history.rename, **request)
         elif command == "profile":  # senza thread: conta l'ultimo salvataggio
             self._save_profile(request)
         elif command == "send":
@@ -41,7 +45,7 @@ class Bridge:
         elif command in ("pull", "remove"):
             if self._managing.acquire(blocking=False):
                 self._start(getattr(self, f"_{command}"), request)
-        elif command in ("connect", "note", "search", "versions", "recommended",
+        elif command in ("connect", "open", "note", "search", "versions", "recommended",
                          "wipe"):
             self._start(getattr(self, f"_{command}"), request)
         else:
@@ -60,6 +64,10 @@ class Bridge:
             failed.append("la risposta in corso")
         self._chats.clear()
         try:
+            history.erase()
+        except OSError:
+            failed.append("le chat salvate")
+        try:
             failed += [f"{name} in memoria" for name in client.unload_all()]
         except Exception:
             failed.append("i modelli in memoria")
@@ -70,6 +78,18 @@ class Bridge:
             except OSError:
                 failed.append("il profilo")
         self._emit(event="wiped", failed=failed)
+
+    def _store(self, action, *args, **values):
+        """Usa le chat salvate: se non si può, lo dice e la chat continua."""
+        try:
+            return action(*args, **values)
+        except (OSError, sqlite3.Error) as e:
+            self._emit(event="unsaved",
+                       text=f"Non riesco a usare le chat salvate: {e}")
+
+    def _open(self, chat):
+        self._emit(event="turns", chat=chat,
+                   turns=self._store(history.turns, chat) or [])
 
     def _show_profile(self):
         try:
@@ -89,6 +109,9 @@ class Bridge:
     def _connect(self):
         """Manda l'elenco dei modelli, aspettando Ollama se è spento."""
         self._show_profile()
+        chats = self._store(history.chats)
+        if chats is not None:
+            self._emit(event="chats", chats=chats)
         while True:
             try:
                 self._emit(event="models", models=client.installed())
@@ -135,17 +158,24 @@ class Bridge:
         return [{**m, "memory": hardware.estimate(m["size"]),
                  "fit": hardware.fit(m["size"], gpu, memory)} for m in models]
 
-    def _send(self, chat, model, text, thinking, length):
+    def _send(self, chat, title, model, text, thinking, length):
         buffer, last, finished = {}, time.monotonic(), False
+        answer = {}  # la risposta intera, da salvare
 
         def flush():
             for kind, piece in buffer.items():
                 self._emit(event="delta", chat=chat, kind=kind, text=piece)
+                answer[kind] = answer.get(kind, "") + piece
             buffer.clear()
 
+        conversation = self._chats.get(chat)
+        if conversation is None:
+            conversation = Chat(self._store(history.messages, chat) or [])
+            self._chats[chat] = conversation
+        turn = self._store(history.ask, chat, title, model, text)
         try:
             about = _about()
-            pieces = self._chats.setdefault(chat, Chat()).ask(
+            pieces = conversation.ask(
                 model, text, thinking, length, self._stop, about)
             for kind, piece in pieces:
                 finished = finished or kind == "info"
@@ -158,6 +188,8 @@ class Bridge:
         except Exception as e:
             buffer["error"] = str(e) or type(e).__name__
         flush()
+        if turn is not None:
+            self._store(history.answer, turn, answer)
         self._answering.release()
         self._emit(event="done", chat=chat)
         self._report_gpu(model)

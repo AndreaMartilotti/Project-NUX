@@ -62,6 +62,8 @@ a { color: var(--accent-text); }
 .chat-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-row svg { flex: none; color: var(--muted); } .chat-row.active svg { color: var(--accent-text); }
 .delete { opacity: 0; } .chat-row:hover .delete, .delete:focus-visible { opacity: 1; }
+.rename { outline: 0; flex: 1; min-width: 0; height: 36px; padding: 0 12px; border-radius: 6px; background: var(--low); border: 1px solid var(--accent); font-size: 13px; }
+.sidebar .loading { padding: 9px 12px; font-size: 13px; }
 .dot.live { flex: none; margin-left: auto; background: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .dot.live { animation: none; } }

@@ -1,17 +1,23 @@
-"""Unico punto del progetto che parla con Ollama."""
-import asyncio
+"""Unico punto del progetto che parla con Ollama.
+
+La libreria ollama si importa solo quando serve: è lenta da caricare, e
+all'avvio farebbe aspettare le chat salvate.
+"""
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
-
-import ollama
 
 NUM_CTX = 16384
 UNLOAD_SECONDS = 10  # attesa massima perché un modello lasci la memoria
 POLL_SECONDS = 0.05  # ogni quanto si controlla se l'utente ha premuto Ferma
 
-# Per le richieste brevi: se Ollama è bloccato, l'app non deve restare in attesa.
-_quick = ollama.Client(timeout=5)
+
+@lru_cache
+def _quick():
+    """Per le richieste brevi: se Ollama è bloccato, l'app non resta in attesa."""
+    import ollama
+    return ollama.Client(timeout=5)
 
 
 def installed():
@@ -19,11 +25,11 @@ def installed():
     return [{"name": m.model, "size": int(m.size or 0),
              "parameters": (m.details and m.details.parameter_size) or "",
              "quantization": (m.details and m.details.quantization_level) or ""}
-            for m in _quick.list().models]
+            for m in _quick().list().models]
 
 
 def show(model):
-    return _quick.show(model)
+    return _quick().show(model)
 
 
 def _chunks(request, stop):
@@ -31,6 +37,9 @@ def _chunks(request, stop):
 
     Così Ferma agisce anche mentre il modello si carica, prima del primo pezzo.
     """
+    import asyncio
+
+    import ollama
     loop = asyncio.new_event_loop()
     connection = ollama.AsyncClient()
     stream = task = None
@@ -81,12 +90,13 @@ def add_file(digest, content):
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "file"
         path.write_bytes(content)
-        if _quick.create_blob(path) != digest:
+        if _quick().create_blob(path) != digest:
             raise ValueError("il file scaricato non è quello atteso")
 
 
 def pull(name):
     """Scarica un modello e descrive l'avanzamento con frasi per l'utente."""
+    import ollama
     done, total = {}, {}  # byte per ogni parte del modello
     try:
         for p in ollama.pull(name, stream=True):
@@ -107,11 +117,11 @@ def pull(name):
 
 
 def _loaded():
-    return [m.model for m in _quick.ps().models]
+    return [m.model for m in _quick().ps().models]
 
 
 def _unload(name):
-    _quick.generate(model=name, keep_alive=0)
+    _quick().generate(model=name, keep_alive=0)
     end = time.monotonic() + UNLOAD_SECONDS
     while name in _loaded() and time.monotonic() < end:
         time.sleep(POLL_SECONDS)
@@ -135,12 +145,13 @@ def remove(name):
     """Elimina un modello dal disco, togliendolo prima dalla memoria."""
     if name in _loaded():  # Windows non elimina i file ancora in uso
         _unload(name)
+    import ollama
     ollama.delete(name)
 
 
 def usage(model):
     """Memoria usata da un modello caricato: byte e percentuale in GPU."""
-    for m in _quick.ps().models:
+    for m in _quick().ps().models:
         if m.model == model and m.size:
             return int(m.size), round(100 * (m.size_vram or 0) / m.size)
     return 0, None

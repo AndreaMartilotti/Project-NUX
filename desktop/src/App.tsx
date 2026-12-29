@@ -23,7 +23,7 @@ export function App() {
       <TopBar nux={nux} controls={open} toggleControls={() => (wide ? setColumn(!column) : setDrawer(!drawer))} />
       {nux.crash ? (
         <div className="banner" role="alert">
-          <span>Il nucleo di Nux si è fermato: {nux.crash}. Dopo il riavvio il modello non ricorda i messaggi già scritti.</span>
+          <span>Il nucleo di Nux si è fermato: {nux.crash}.</span>
           <button className="secondary" onClick={nux.restart}>Riavvia</button>
         </div>
       ) : nux.offline && <div className="banner" role="status">{nux.offline}</div>}

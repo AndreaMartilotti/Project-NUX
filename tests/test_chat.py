@@ -103,7 +103,7 @@ class ServerTest(unittest.TestCase):
         quick = ollama.Client(host=host, timeout=5)
         self.addCleanup(quick.close)
         for patcher in (patch.dict("os.environ", {"OLLAMA_HOST": host}),
-                        patch.object(client, "_quick", quick)):
+                        patch.object(client, "_quick", lambda: quick)):
             patcher.start()
             self.addCleanup(patcher.stop)
         capabilities.detect.cache_clear()

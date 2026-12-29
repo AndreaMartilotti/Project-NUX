@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { connect, type CoreEvent, type Found, type Kind, type Length, type Model, type Profile, type Recommended, type Request, request,
-         takeReport, type Thinking, type Version, wipeAndRestart } from "./core";
+         takeReport, type Thinking, type Turn, type Version, wipeAndRestart } from "./core";
 import { restoreTheme, savedTheme } from "./theme";
 
 export const THINKING: Record<Thinking, string> = { off: "Spento", low: "Basso", medium: "Standard", high: "Alto" };
@@ -14,7 +14,8 @@ type Question = { role: "user"; body: string };
 export type Answer = { role: "assistant"; model: string; done: boolean; sentAt: number; thoughtAt: number }
   & Record<Kind, string>;
 export type Message = Question | Answer;
-export type Chat = { id: number; title: string; draft: string; messages: Message[] };
+/** messages è null finché una chat salvata non viene aperta. */
+export type Chat = { id: number; title: string; draft: string; messages: Message[] | null };
 
 const LAST_MODEL = "nux.model";  // l'ultimo modello scelto, ricordato tra un avvio e l'altro
 const MEMORY = "nux.memory";  // la memoria misurata di ogni modello già usato
@@ -25,16 +26,26 @@ export type Versions = { versions: Version[]; template: boolean; error: string }
 export const shortName = (name: string) => name.replace(/^hf\.co\/[^/]+\//, "").replace(/-GGUF(?=:|$)/i, "")
   .replace(/^(.+):\1[-._](.+)\.gguf$/i, "$1:$2");
 
+const NONE: Message[] = [];
 const EMPTY = { thought: "", body: "", notice: "", info: "", error: "" };
-const emptyChat = (id: number): Chat => ({ id, title: "Nuova chat", draft: "", messages: [] });
+/** L'istante di creazione fa da identificativo: non si ripete tra un avvio e l'altro. */
+const emptyChat = (): Chat => ({ id: Date.now(), title: "Nuova chat", draft: "", messages: [] });
+
+const fromTurn = ({ model, question, ...parts }: Turn): Message[] => [
+  { role: "user", body: question },
+  // se Nux si è chiuso durante la risposta, non ne è rimasto niente
+  { role: "assistant", model, done: true, sentAt: 0, thoughtAt: 0, ...parts,
+    info: Object.values(parts).some(Boolean) ? parts.info : "Interrotta" },
+];
 
 export function useNux() {
   const [models, setModels] = useState<Model[]>([]);
   const [model, setModel] = useState("");
   const [thinking, setThinking] = useState<Thinking>("off");
   const [length, setLength] = useState<Length>("standard");
-  const [chats, setChats] = useState([emptyChat(1)]);
-  const [chatId, setChatId] = useState(1);
+  const [chats, setChats] = useState(() => [emptyChat()]);
+  const [chatId, setChatId] = useState(chats[0].id);
+  const [connected, setConnected] = useState(false);  // il nucleo ha mandato le chat salvate
   const [answering, setAnswering] = useState<number | null>(null);  // la chat che aspetta una risposta
   const [approximate, setApproximate] = useState(false);
   const [gpu, setGpu] = useState<number | null>(null);
@@ -52,26 +63,26 @@ export function useNux() {
   const [profileStatus, setProfileStatus] = useState({ text: "", error: false });
   // modifiche non ancora confermate: profile resta qui finché il nucleo non risponde all'ultimo salvataggio
   const unsaved = useRef<{ profile: Profile | null; timer: number; sent: number }>({ profile: null, timer: 0, sent: 0 });
-  const nextId = useRef(2);
   const connection = useRef(0);
 
   const updateAnswer = useCallback((id: number, change: (answer: Answer) => Answer) =>
     setChats((all) => all.map((chat) => {
-      const last = chat.messages.at(-1);
+      const last = chat.messages?.at(-1);
       if (chat.id !== id || last?.role !== "assistant") return chat;
-      return { ...chat, messages: [...chat.messages.slice(0, -1), change(last)] };
+      return { ...chat, messages: [...chat.messages!.slice(0, -1), change(last)] };
     })), []);
 
   /** Il nucleo non c'è più: si sblocca l'interfaccia e si offre il riavvio. */
   const fail = useCallback((reason: unknown) => {
     setCrash(String(reason));
+    setConnected(false);
     setAnswering(null);
     setWiping(false);
     setTask({ text: "", active: false });
     setSearch(null);
     setVersions({});
     unsaved.current.sent = 0;
-    setChats((all) => all.map((chat) => ({ ...chat, messages: chat.messages.map((message) =>
+    setChats((all) => all.map((chat) => ({ ...chat, messages: chat.messages && chat.messages.map((message) =>
       message.role === "assistant" && !message.done ? { ...message, done: true, info: "Interrotta" } : message) })));
   }, []);
 
@@ -95,6 +106,17 @@ export function useNux() {
           .find((name) => event.models.some((item) => item.name === name)) ?? event.models[0]?.name ?? "");
         setOffline("");
         break;
+      case "chats":
+        // dopo un riavvio del nucleo le chat già aperte restano come sono
+        setChats((all) => [...all, ...event.chats.filter(({ id }) => !all.some((chat) => chat.id === id))
+          .map((saved) => ({ ...saved, draft: "", messages: null }))]);
+        setConnected(true);
+        break;
+      case "turns":
+        setChats((all) => all.map((chat) => (chat.id === event.chat && !chat.messages
+          ? { ...chat, messages: event.turns.flatMap(fromTurn) } : chat)));
+        break;
+      case "unsaved": setConnected(true); setNotice({ text: event.text, error: true }); break;
       case "offline": setOffline(event.text); break;
       case "note": setApproximate(event.approximate); break;
       case "delta":
@@ -173,17 +195,22 @@ export function useNux() {
 
   useEffect(() => { localStorage.setItem(MEMORY, JSON.stringify(memory)); }, [memory]);
 
+  const chat = chats.find((item) => item.id === chatId)!;
+  const messages = chat.messages ?? NONE;
+  const loading = !chat.messages;
+  useEffect(() => { if (connected && loading) ask({ cmd: "open", chat: chatId }); }, [ask, chatId, connected, loading]);
+
   const send = (text: string) => {
     flushProfile();  // la risposta deve già tenerne conto
     setAnswering(chatId);
-    setChats((all) => all.map((chat) => (chat.id !== chatId ? chat : {
-      ...chat,
-      draft: "",
-      title: chat.messages.length ? chat.title : text.slice(0, 60),
-      messages: [...chat.messages, { role: "user", body: text },
+    const title = messages.length ? chat.title : text.slice(0, 60);
+    // la chat usata per ultima sta in cima, come al prossimo avvio
+    setChats((all) => [{
+      ...chat, title, draft: "",
+      messages: [...messages, { role: "user", body: text },
                  { ...EMPTY, role: "assistant", model, done: false, sentAt: Date.now(), thoughtAt: 0 }],
-    })));
-    ask({ cmd: "send", chat: chatId, model, text, thinking, length });
+    }, ...all.filter((other) => other.id !== chatId)]);
+    ask({ cmd: "send", chat: chatId, title, model, text, thinking, length });
   };
 
   /** Salva da solo, mezzo secondo dopo l'ultima modifica. */
@@ -217,21 +244,26 @@ export function useNux() {
     setChats((all) => all.map((chat) => (chat.id === chatId ? { ...chat, draft } : chat)));
 
   const newChat = () => {
-    const unused = chats.find((chat) => chat.messages.length === 0);
+    const unused = chats.find((chat) => chat.messages?.length === 0);
     setView("chat");
     if (unused) { setChatId(unused.id); return; }
-    const id = nextId.current++;
-    setChats([emptyChat(id), ...chats]);
-    setChatId(id);
+    const empty = emptyChat();
+    setChats([empty, ...chats]);
+    setChatId(empty.id);
   };
 
   const deleteChat = (id: number) => {
     const rest = chats.filter((chat) => chat.id !== id);
-    if (!rest.length) rest.push(emptyChat(nextId.current++));
+    if (!rest.length) rest.push(emptyChat());
     setChats(rest);
     if (id === chatId) setChatId(rest[0].id);
     if (id === answering) ask({ cmd: "stop" });
     ask({ cmd: "forget", chat: id });
+  };
+
+  const renameChat = (id: number, title: string) => {
+    setChats(chats.map((chat) => (chat.id === id ? { ...chat, title } : chat)));
+    ask({ cmd: "rename", chat: id, title });
   };
 
   const openChat = (id: number) => { setChatId(id); setView("chat"); };
@@ -254,11 +286,10 @@ export function useNux() {
     ask({ cmd: "versions", model: id });
   };
 
-  const chat = chats.find((item) => item.id === chatId)!;
   return {
     models, model, setModel: chooseModel, thinking, setThinking, length, setLength, approximate, chats, chatId,
-    view, setView, openChat, messages: chat.messages, draft: chat.draft, setDraft, answering, gpu, offline, crash,
-    task, wipe, wiping, notice, dismissNotice: () => setNotice({ text: "", error: false }), restart: start, send, stop: () => ask({ cmd: "stop" }), newChat, deleteChat,
+    view, setView, openChat, messages, loading, connected, draft: chat.draft, setDraft, answering, gpu, offline, crash,
+    task, wipe, wiping, notice, dismissNotice: () => setNotice({ text: "", error: false }), restart: start, send, stop: () => ask({ cmd: "stop" }), newChat, deleteChat, renameChat,
     profile, editProfile, flushProfile, profileStatus, memory, recommended, loadRecommended: () => ask({ cmd: "recommended" }), search, find, versions, loadVersions,
     install: (name: string) => manage("pull", name, `Scarico ${name}…`),
     remove: (name: string) => manage("remove", name, `Rimuovo ${name}…`),

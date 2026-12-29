@@ -1,10 +1,10 @@
-"""Logica della chat, senza dipendenze da Qt."""
+"""Logica della chat, senza dipendenze dall'interfaccia."""
 from nux.llm import adapter, capabilities, client
 
 
 class Chat:
-    def __init__(self):
-        self.history = []
+    def __init__(self, history=()):
+        self.history = list(history)
 
     def ask(self, model, text, thinking, length, stop, about=""):
         """about: chi è l'utente e come vuole le risposte."""
@@ -23,6 +23,3 @@ class Chat:
         # il ragionamento non viene rimandato al modello successivo
         if reply:
             self.history += [user, {"role": "assistant", "content": reply}]
-
-    def reset(self):
-        self.history = []
