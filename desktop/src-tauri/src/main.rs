@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 use std::{fs, thread::sleep, time::Duration};
-use tauri::{ipc::Channel, AppHandle, State, WebviewWindowBuilder};
+use tauri::{ipc::Channel, AppHandle, State, WebviewWindow, WebviewWindowBuilder};
+use tauri_plugin_dialog::DialogExt;
 
 /// Lo stdin del nucleo: quando si chiude, il nucleo termina da solo.
 #[derive(Default)]
@@ -21,23 +22,29 @@ const WIPE: &str = "wipe.json";
 
 #[cfg(windows)]
 const PYTHON: &str = ".venv/Scripts/python.exe";
+#[cfg(windows)]
+const PACKAGED_PYTHON: &str = "python.exe";
 #[cfg(not(windows))]
 const PYTHON: &str = ".venv/bin/python";
+#[cfg(not(windows))]
+const PACKAGED_PYTHON: &str = "bin/python3";
 
-/// Il nucleo impacchettato accanto all'app, oppure quello del repository.
+/// Il Python della versione distribuita, accanto all'app, oppure quello del repository.
 fn core_command() -> Result<Command, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let packaged = exe.with_file_name(format!("nux-core{}", std::env::consts::EXE_SUFFIX));
-    if packaged.exists() {
-        return Ok(Command::new(packaged));
-    }
-    let root = repository(&exe).ok_or("Nucleo Python non trovato: tieni l'app nella cartella di Nux.")?;
-    let python = root.join(PYTHON);
+    let packaged = exe.with_file_name("python").join(PACKAGED_PYTHON);
+    let (python, root) = if packaged.exists() {
+        (packaged, exe.with_file_name(""))
+    } else {
+        let root = repository(&exe).ok_or("Nucleo Python non trovato: tieni l'app nella sua cartella, con tutti i file.")?;
+        (root.join(PYTHON), root)
+    };
     if !python.exists() {
         return Err(format!("Ambiente Python mancante: esegui \"uv sync\" in {}", root.display()));
     }
     let mut command = Command::new(python);
-    command.args(["-m", "nux.bridge"]).current_dir(root);
+    // senza PYTHONHOME e PYTHONPATH di altri programmi
+    command.args(["-m", "nux.bridge"]).current_dir(root).env_remove("PYTHONHOME").env_remove("PYTHONPATH");
     Ok(command)
 }
 
@@ -89,6 +96,21 @@ fn request(core: State<'_, Core>, message: Value) -> Result<(), String> {
     writeln!(stdin, "{message}").map_err(|e| format!("Il nucleo Python non risponde: {e}"))
 }
 
+/// Fa scegliere i file da allegare. L'elenco è vuoto se si annulla.
+#[tauri::command]
+async fn pick_files(window: WebviewWindow) -> Vec<PathBuf> {
+    let picked = window.dialog().file().set_parent(&window).set_title("Allega file").blocking_pick_files();
+    picked.unwrap_or_default().into_iter().filter_map(|file| file.into_path().ok()).collect()
+}
+
+/// Chiede dove salvare un file. Non dà niente se si annulla.
+#[tauri::command]
+async fn pick_save(window: WebviewWindow, name: String) -> Option<PathBuf> {
+    let extension = Path::new(&name).extension().and_then(|e| e.to_str()).unwrap_or("txt").to_owned();
+    let dialog = window.dialog().file().set_parent(&window).set_title("Salva con nome").set_file_name(&name);
+    dialog.add_filter(extension.to_uppercase(), &[&extension]).blocking_save_file()?.into_path().ok()
+}
+
 /// La cartella in cui WebView2 salva i dati della finestra.
 fn window_data(identifier: &str) -> Option<PathBuf> {
     #[cfg(windows)]
@@ -138,9 +160,10 @@ fn main() {
     let context = tauri::generate_context!();
     let report = window_data(&context.config().identifier).and_then(|folder| finish_wipe(&folder));
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(Core::default())
         .manage(Wiped(Mutex::new(report)))
-        .invoke_handler(tauri::generate_handler![connect, request, wipe_and_restart, wiped])
+        .invoke_handler(tauri::generate_handler![connect, request, pick_files, pick_save, wipe_and_restart, wiped])
         .setup(|app| {
             // WebView2 salverebbe su disco i testi scritti nei campi, messaggi compresi
             WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?

@@ -26,7 +26,7 @@ export function useDismiss<T extends HTMLElement>(open: boolean, close: () => vo
 
 /** Dimensione leggibile, con le unità decimali che usa anche Ollama. */
 export function bytes(size: number): string {
-  const [value, unit] = size >= 1e9 ? [size / 1e9, "GB"] : [size / 1e6, "MB"];
+  const [value, unit] = size >= 1e9 ? [size / 1e9, "GB"] : size >= 1e6 ? [size / 1e6, "MB"] : [Math.max(1, size / 1e3), "KB"];
   return `${value.toLocaleString("it", { maximumFractionDigits: unit === "GB" ? 1 : 0 })} ${unit}`;
 }
 
@@ -50,10 +50,12 @@ export function useNow(): number {
 
 type ChipProps<T extends string> = {
   label: string; options: Record<T, string>; value: T; onChange: (value: T) => void;
+  /** Il testo dell'etichetta, se non è la scelta attuale. */
+  text?: string; on?: boolean;
 };
 
 /** Etichetta che mostra la scelta attuale e apre un menu per cambiarla. */
-export function ChipMenu<T extends string>({ label, options, value, onChange }: ChipProps<T>) {
+export function ChipMenu<T extends string>({ label, options, value, onChange, text, on }: ChipProps<T>) {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -76,8 +78,8 @@ export function ChipMenu<T extends string>({ label, options, value, onChange }: 
   };
   return (
     <div className="menu-anchor" ref={anchor}>
-      <button ref={button} className="chip" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {label}: {options[value].toLowerCase()} <ChevronDown size={12} /></button>
+      <button ref={button} className={on ? "chip on" : "chip"} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {text ?? `${label}: ${options[value].toLowerCase()}`} <ChevronDown size={12} /></button>
       {open && (
         <div ref={menu} className="menu up" role="menu" aria-label={label} onKeyDown={move}>
           {(Object.keys(options) as T[]).map((key) => (

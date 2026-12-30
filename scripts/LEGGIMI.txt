@@ -1,0 +1,38 @@
+﻿NUX, versione demo
+==================
+
+Nux è un assistente che usa modelli di intelligenza artificiale sul tuo PC.
+Le chat e i file restano sul computer.
+
+CHE COSA SERVE
+- Windows 11 a 64 bit
+- Ollama, gratuito: https://ollama.com/download
+- Microsoft Visual C++ Redistributable (x64), gratuito e spesso già presente:
+  https://aka.ms/vs/17/release/vc_redist.x64.exe
+  Senza, Nux potrebbe non leggere le pagine scansionate
+- Consigliati: 16 GB di RAM e una scheda video con almeno 8 GB di memoria
+
+COME SI AVVIA
+1. Installa Ollama e avvialo.
+2. Estrai tutto lo zip in una cartella, per esempio Documenti.
+   Non aprire Nux da dentro lo zip.
+3. Apri nux.exe. Lascia i file nella stessa cartella.
+4. Vai in Modelli e installa un modello.
+
+Windows può mostrare un avviso, perché la demo non ha una firma digitale.
+Se hai scaricato Nux dalla pagina ufficiale su GitHub: Ulteriori informazioni,
+poi Esegui comunque.
+
+INTERNET
+Serve solo per cercare e scaricare i modelli.
+
+È UNA DEMO
+Può avere difetti. Controlla sempre le informazioni importanti che scrive.
+
+PER TOGLIERE NUX
+Cancella questa cartella. Chat e profilo stanno in %APPDATA%\Nux, i dati della
+finestra in %LOCALAPPDATA%\it.nux.desktop. I modelli si tolgono da Nux o da Ollama.
+
+LICENZE
+Nux ha licenza MIT (file LICENSE). Python e le librerie hanno le proprie licenze,
+nelle cartelle python e python\Lib\site-packages. I modelli hanno le loro.

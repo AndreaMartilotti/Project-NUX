@@ -8,7 +8,6 @@ import time
 from functools import lru_cache
 from pathlib import Path
 
-NUM_CTX = 16384
 UNLOAD_SECONDS = 10  # attesa massima perché un modello lasci la memoria
 POLL_SECONDS = 0.05  # ogni quanto si controlla se l'utente ha premuto Ferma
 
@@ -64,9 +63,10 @@ def _chunks(request, stop):
         loop.close()
 
 
-def stream_chat(model, messages, think, stop):
+def stream_chat(model, messages, think, stop, context, most=-1):
+    """context: token in tutto; most: token della risposta, -1 senza limite."""
     request = {"model": model, "messages": messages, "think": think,
-               "options": {"num_ctx": NUM_CTX}}
+               "options": {"num_ctx": context, "num_predict": most}}
     answered = False
     for chunk in _chunks(request, stop):
         if chunk.message.thinking:
@@ -74,7 +74,9 @@ def stream_chat(model, messages, think, stop):
         if chunk.message.content:
             answered = True
             yield "body", chunk.message.content
-        if chunk.done and (chunk.done_reason == "length" or not answered):
+        if most > 0 and chunk.done and chunk.done_reason == "length":
+            yield "cut", ""  # serviva più spazio di quello concesso
+        if most < 0 and chunk.done and (chunk.done_reason == "length" or not answered):
             # avviso per l'utente: non fa parte della risposta del modello
             yield "notice", ("\n\n**Risposta incompleta: lo spazio è finito, "
                              "probabilmente nel ragionamento. Abbassalo e riprova.**")

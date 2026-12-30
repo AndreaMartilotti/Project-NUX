@@ -43,12 +43,12 @@ def ram():
     return status.total
 
 
-def estimate(size):
+def estimate(size, context=1.5 * GB):
     """Memoria per usare un modello che pesa size byte, con contesto a 16k.
 
     Il contesto cresce con il modello: circa 2 GB per un 8B, 6 GB per un 70B.
     """
-    return int(size + 1.5 * GB + size / 10 + MARGIN)
+    return int(size + context + size / 10 + MARGIN)
 
 
 def fit(size, gpu, memory):

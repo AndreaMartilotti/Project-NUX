@@ -9,6 +9,7 @@ import threading
 import unittest
 from pathlib import Path
 
+from tests.test_attachments import picture
 from tests.test_chat import ServerTest, chunk
 
 
@@ -178,10 +179,128 @@ class BridgeTest(ServerTest):
 
     def test_startup_does_not_load_slow_libraries(self):
         code = ("import sys, nux.bridge; "
-                "print({'ollama', 'httpx', 'asyncio'} & set(sys.modules))")
+                "print({'ollama', 'httpx', 'asyncio', 'PIL', 'cv2'} & set(sys.modules))")
         loaded = subprocess.run([sys.executable, "-c", code], text=True,
                                 capture_output=True, check=True).stdout
         self.assertEqual(loaded.strip(), "set()")
+
+    def attach(self, name, data, file=1):
+        path = self.data.parent / name
+        path.write_bytes(data)
+        self.command("attach", file=file, path=str(path))
+        return self.until("attached")[-1]
+
+    def test_attachments_reach_the_model_and_are_saved(self):
+        note = self.attach("nota.txt", "La parola è girasole".encode())
+        self.assertEqual((note["name"], note["kind"], note["error"]),
+                         ("nota.txt", "text", ""))
+        photo = self.attach("foto.png", picture(), 2)
+        self.assertGreater(photo["tokens"], 500)
+        self.server.chunks = [chunk(content="Sì"), chunk(reason="stop")]
+        self.command("send", chat=1, title="T", model="m", text="Che cos'è?",
+                     thinking="off", length="standard", files=[1, 2])
+        self.until("done")
+        first = self.server.messages[0]
+        self.assertIn("girasole", first["content"])
+        self.assertTrue(first["content"].endswith("Che cos'è?"))
+        self.assertEqual(len(first["images"]), 1)
+        self.restart()
+        files = self.turns()[0]["files"]
+        self.assertEqual([f["name"] for f in files], ["nota.txt", "foto.png"])
+        self.assertTrue(files[1]["preview"])
+        self.answer("Di nuovo", "ancora?")
+        self.assertEqual(self.server.messages[1], first)
+        # un modello che non vede le immagini riceve solo il testo
+        self.server.capabilities = []
+        self.restart()
+        events = self.answer("Ok", "e ora?")
+        self.assertNotIn("images", self.server.messages[1])
+        self.assertIn("non legge le immagini", self.texts(events)["notice"])
+        self.command("forget", chat=1)
+        self.assertEqual(self.saved(), [])
+        self.assertNotIn("girasole".encode(),
+                         (self.data / "chats.db").read_bytes())
+
+    def test_images_need_a_model_that_reads_them(self):
+        self.server.capabilities = []
+        self.command("note", model="m", thinking="off")
+        self.assertFalse(self.until("note")[-1]["images"])
+        self.attach("foto.png", picture())
+        self.command("send", chat=1, title="T", model="m", text="?",
+                     thinking="off", length="standard", files=[1])
+        self.assertIn("non legge le immagini",
+                      self.texts(self.until("done"))["error"])
+
+    def test_refused_and_removed_attachments(self):
+        refused = self.attach("a.exe", b"MZ\0")
+        self.assertIn("non è supportato", refused["error"])
+        self.attach("nota.txt", b"segreto")
+        self.command("detach", file=1)
+        self.answer("Sì")
+        self.command("send", chat=1, title="T", model="m", text="?",
+                     thinking="off", length="standard", files=[1])
+        self.until("done")
+        self.assertNotIn("segreto", json.dumps(self.server.messages))
+
+    def create(self, answer, create="document", source=0, text="Scrivi", **more):
+        self.server.chunks = [chunk(content=answer), chunk(reason="stop")]
+        self.command("send", chat=1, title="T", model="m", text=text,
+                     thinking="off", length="standard", create=create,
+                     **{"from": source}, **more)
+        events = self.until("done")
+        return next((e for e in events if e["event"] == "created"), None)
+
+    def test_created_file_versions_undo_and_save(self):
+        first = self.create("# Lettera\n\nCara zia girasole")
+        self.assertEqual((first["name"], first["error"]), ("Lettera", ""))
+        second = self.create("# Lettera\n\nCaro zio", source=first["id"], text="Al zio")
+        self.assertEqual(second["from"], first["id"])
+        sent = self.server.messages
+        self.assertIn("girasole", sent[-1]["content"])
+        self.assertNotIn("girasole", json.dumps(sent[:-1]))  # non due volte
+        self.assertIn("Markdown", sent[0]["content"])
+        self.answer("Ok", "e ora?")
+        self.assertIn("Caro zio", json.dumps(self.server.messages))
+        self.assertNotIn("girasole", json.dumps(self.server.messages))
+        self.command("undo", chat=1, id=second["id"])
+        self.assertEqual(self.until("undone")[-1]["error"], "")
+        for _ in range(2):  # anche dopo un riavvio
+            self.answer("Ok", "e adesso?")
+            self.assertIn("girasole", json.dumps(self.server.messages))
+            self.assertNotIn("Caro zio", json.dumps(self.server.messages))
+            self.restart()
+        made = [turn["created"] for turn in self.turns()][:3]
+        self.assertEqual([m and m["undone"] for m in made], [False, True, None])
+        target = self.data.parent / "Mia lettera"
+        self.command("export", id=first["id"], format="docx", action="save",
+                     path=str(target))
+        saved = self.until("exported")[-1]
+        self.assertEqual(saved["error"], "")
+        self.assertEqual(Path(saved["path"]).read_bytes()[:2], b"PK")
+        self.command("export", id=first["id"], format="pdf", action="show")
+        self.assertIn("Salva", self.until("exported")[-1]["error"])
+
+    def test_code_cannot_be_opened(self):
+        made = self.create("```python\nprint(1)\n```", "code")
+        self.assertEqual(made["formats"], ["py"])
+        self.command("export", id=made["id"], format="py", action="open")
+        self.assertIn("solo salvare", self.until("exported")[-1]["error"])
+
+    def test_suggestion_keeps_message_and_attachments(self):
+        self.attach("nota.txt", b"girasole")
+        request = dict(chat=1, title="T", model="m", text="Crea un pdf", files=[1],
+                       thinking="off", length="standard", **{"from": 0})
+        self.command("send", **request, create="")
+        self.assertEqual(self.until("suggest")[-1]["kind"], "document")
+        self.assertEqual(self.saved(), [])
+        self.assertEqual(self.create("# X", text="Crea un pdf", files=[1])["name"], "X")
+        self.assertIn("girasole", self.server.messages[-1]["content"])
+        self.assertIsNone(self.create("Ciao", "none", text="Crea un pdf"))
+
+    def test_empty_file_reports_an_error(self):
+        made = self.create(" ")
+        self.assertEqual(made["id"], 0)
+        self.assertTrue(made["error"])
 
     def test_failed_and_interrupted_answers_after_a_restart(self):
         self.server.chunks = [{"error": "guasto"}]

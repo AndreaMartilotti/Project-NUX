@@ -7,7 +7,9 @@ from unittest.mock import patch
 
 import ollama
 
-from nux.core.chat import Chat
+from nux.core import context
+from nux.core.attachments import CHARS_PER_TOKEN
+from nux.core.chat import Chat, Turn
 from nux.llm import capabilities, client
 
 
@@ -18,6 +20,9 @@ def chunk(thinking="", content="", reason=None):
         data.update(done_reason=reason, eval_count=10,
                     eval_duration=10**9, total_duration=10**9)
     return data
+
+
+SPACE = context.SMALL - context.answer_space(context.SMALL)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -64,7 +69,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"response": "", "done": True, "done_reason": "unload"})
             return
         if self.path == "/api/show":
-            self.reply({"capabilities": ["thinking"], "model_info": {},
+            self.reply({"capabilities": self.server.capabilities, "model_info": {},
                         "details": {"family": "x"}})
             return
         self.server.messages = body.get("messages")
@@ -92,6 +97,7 @@ class ServerTest(unittest.TestCase):
         self.server.daemon_threads = True
         self.server.chunks, self.server.hang = [], False
         self.server.off, self.server.blobs = False, {}
+        self.server.capabilities = ["thinking", "vision"]
         self.server.installed, self.server.loaded = ["m"], []
         self.server.waiting = threading.Event()
         self.server.disconnected = threading.Event()
@@ -123,17 +129,34 @@ class ChatTest(ServerTest):
                                 chunk(reason="stop"))
         self.assertEqual([kind for kind, _ in pieces],
                          ["thought", "body", "info"])
-        self.assertEqual(chat.history[-1]["content"], "Sì")
+        self.assertEqual(chat.history[-1].answer, "Sì")
 
     def test_notice_shown_but_not_in_history(self):
         chat, pieces = self.ask(chunk(content="Parte"), chunk(reason="length"))
         self.assertIn("notice", [kind for kind, _ in pieces])
-        self.assertEqual(chat.history[-1]["content"], "Parte")
+        self.assertEqual(chat.history[-1].answer, "Parte")
 
     def test_only_reasoning_leaves_history_empty(self):
         chat, pieces = self.ask(chunk(thinking="penso"), chunk(reason="length"))
         self.assertIn("notice", [kind for kind, _ in pieces])
         self.assertEqual(chat.history, [])
+
+    def test_long_chat_drops_the_first_messages_and_says_so(self):
+        self.server.chunks = [chunk(content="Sì"), chunk(reason="stop")]
+        long = "x" * (SPACE - 200) * CHARS_PER_TOKEN
+        chat = Chat([Turn("uno", answer="1"), Turn("due", answer="2")])
+        pieces = dict(chat.ask("m", long, "off", "standard", threading.Event()))
+        self.assertNotIn("notice", pieces)
+        chat = Chat([Turn(long, answer="1"), Turn("y" * 900, answer="2")])
+        pieces = dict(chat.ask("m", "e poi?", "off", "standard",
+                               threading.Event()))
+        self.assertIn("primo messaggio", pieces["notice"])
+        self.assertEqual(self.server.messages[0]["content"], "y" * 900)
+
+    def test_message_too_long_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "spazio"):
+            list(Chat().ask("m", "x" * SPACE * CHARS_PER_TOKEN, "off",
+                            "standard", threading.Event()))
 
 
 if __name__ == "__main__":

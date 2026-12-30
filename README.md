@@ -26,3 +26,12 @@ npm run tauri dev
 ```
 uv run python -m unittest discover -s tests -t .
 ```
+
+## Versione da distribuire
+
+```
+powershell -ExecutionPolicy Bypass -File scripts\release.ps1
+```
+
+Crea in Download uno zip con l'app, Python e le librerie: chi lo scarica deve
+installare solo Ollama. Usa `desktop\bin\nux.exe`, quindi va compilato prima.
